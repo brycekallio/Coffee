@@ -19,7 +19,7 @@ import { exec } from "child_process";
 import { promisify } from "util";
 import AutoLaunch from "auto-launch";
 import Store from "electron-store";
-import { makeTokenSource } from "./session.js";
+import { makeTokenSource, singleFlight } from "./session.js";
 
 const execPromise = promisify(exec);
 
@@ -190,7 +190,11 @@ function showNotification(title: string, body: string) {
 
 // ── Background Worker ────────────────────────────────────────────────────────
 
-async function processQueue() {
+// One check at a time (see singleFlight): overlapping runs could both read a
+// message as "scheduled" and send it twice.
+const processQueue = singleFlight(checkQueue);
+
+async function checkQueue() {
   // No signed-in user, nothing to send: never query as the anonymous role.
   if (!supabase || !store.get("workerEnabled") || !(await accessToken.get())) return;
 

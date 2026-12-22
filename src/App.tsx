@@ -56,6 +56,9 @@ export default function App() {
         if (window.electronAPI) {
           window.__coffeeGetToken = () => getToken();
           const token = await getToken();
+          // Signed out (or switched user) while the token was loading: don't
+          // hand the old user's token to the worker.
+          if (cancelled) return;
           if (token) {
             window.electronAPI.setAuthSession(token, {
               url: import.meta.env.VITE_SUPABASE_URL,
