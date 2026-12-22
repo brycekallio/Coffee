@@ -46,4 +46,13 @@ describe("check-packaged-secrets", () => {
     expect(scan(tmp, ["dist-electron"]).problems).toEqual([]);
     fs.rmSync(tmp, { recursive: true, force: true });
   });
+
+  it("scan fails when a required build folder is missing instead of passing on nothing", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "coffee-scan-"));
+    fs.writeFileSync(path.join(tmp, "package.json"), JSON.stringify({ build: {} }));
+    expect(scan(tmp, ["dist", "release"], { required: ["dist"] }).problems).toEqual(["dist is missing: build first"]);
+    fs.mkdirSync(path.join(tmp, "dist"));
+    expect(scan(tmp, ["dist", "release"], { required: ["dist"] }).problems).toEqual([]);
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
 });

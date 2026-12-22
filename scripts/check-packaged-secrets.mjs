@@ -91,8 +91,11 @@ function readSecretValue(root) {
   return null;
 }
 
-export function scan(root, dirs) {
+export function scan(root, dirs, { required = [] } = {}) {
   const problems = [];
+  for (const d of required) {
+    if (!fs.existsSync(path.resolve(root, d))) problems.push(`${d} is missing: build first`);
+  }
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
   problems.push(...checkBuildConfig(pkg));
 
@@ -129,7 +132,9 @@ if (isMain) {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const args = process.argv.slice(2);
   const dirs = args.length ? args : ["dist", "dist-electron", "public", "release"];
-  const { problems, files, checkedValue } = scan(root, dirs);
+  // With no arguments, dist and dist-electron must exist: scanning nothing is not a pass.
+  const required = args.length ? [] : ["dist", "dist-electron"];
+  const { problems, files, checkedValue } = scan(root, dirs, { required });
   if (problems.length) {
     console.error("✗ check-packaged-secrets: the desktop build could ship a service-role secret:");
     for (const p of problems) console.error("  - " + p);

@@ -19,6 +19,7 @@ import { exec } from "child_process";
 import { promisify } from "util";
 import AutoLaunch from "auto-launch";
 import Store from "electron-store";
+import { makeTokenSource } from "./session.js";
 
 const execPromise = promisify(exec);
 
@@ -42,9 +43,18 @@ const store = new Store({
 
 // Supabase setup - will be initialized after loading env
 let supabase: SupabaseClient | null = null;
-// Set by the renderer after it signs in through the Cloudflare Worker. The main
-// process never signs anyone in itself; it only borrows the renderer's token.
-let rendererAccessToken: string | null = null;
+// The main process never signs anyone in itself; it borrows the page's Clerk
+// token, fetched fresh before each request (see electron/session.ts).
+const accessToken = makeTokenSource(async () => {
+  if (!mainWindow || mainWindow.isDestroyed()) throw new Error("no window");
+  return mainWindow.webContents.executeJavaScript(
+    "window.__coffeeGetToken ? window.__coffeeGetToken() : null",
+    true,
+  );
+});
+// Messages already sent in this run of the app. If saving "sent" fails, the row
+// stays "scheduled"; this stops the next check from sending it again.
+const sentThisRun = new Set<string>();
 
 // References
 let mainWindow: BrowserWindow | null = null;
@@ -84,7 +94,7 @@ type Contact = {
 type SupabaseConfig = { url: string; anonKey: string };
 
 // The main process only ever holds the public anon key, the same one baked into
-// the web bundle. Every query runs as the signed-in user (rendererAccessToken),
+// the web bundle. Every query runs as the signed-in user (accessToken),
 // so RLS scopes it to their rows. In development the key comes from .env.local;
 // in the packaged app the renderer hands it over with the session, because no
 // env file ships inside the app.
@@ -101,7 +111,7 @@ function initSupabase(config?: SupabaseConfig) {
   // Same contract as the browser client: a function the SDK calls for a token.
   // supabase.auth is disabled by setting this, which is correct here — GoTrue
   // issued none of these tokens and would reject every one of them.
-  supabase = createClient(url, key, { accessToken: async () => rendererAccessToken });
+  supabase = createClient(url, key, { accessToken: () => accessToken.get() });
   return true;
 }
 
@@ -117,14 +127,18 @@ async function getContact(id: string): Promise<Contact | null> {
   return data;
 }
 
-async function markStatus(id: string, status: "sent" | "failed") {
-  if (!supabase) return;
+async function markStatus(id: string, status: "sent" | "failed"): Promise<boolean> {
+  if (!supabase) return false;
   const { error } = await supabase
     .from("scheduled_outreach")
     .update({ status })
     .eq("id", id);
 
-  if (error) console.error(`Failed to update status for ${id}:`, error);
+  if (error) {
+    console.error(`Failed to update status for ${id}:`, error);
+    return false;
+  }
+  return true;
 }
 
 // ── Message Senders ──────────────────────────────────────────────────────────
@@ -178,7 +192,7 @@ function showNotification(title: string, body: string) {
 
 async function processQueue() {
   // No signed-in user, nothing to send: never query as the anonymous role.
-  if (!supabase || !rendererAccessToken || !store.get("workerEnabled")) return;
+  if (!supabase || !store.get("workerEnabled") || !(await accessToken.get())) return;
 
   console.log("[Worker] Checking for scheduled messages...");
 
@@ -204,6 +218,7 @@ async function processQueue() {
   let sentCount = 0;
 
   for (const msg of messages as ScheduledOutreach[]) {
+    if (sentThisRun.has(msg.id)) continue;
     console.log(`[Worker] Processing message ${msg.id} for channel ${msg.channel}`);
 
     try {
@@ -223,9 +238,13 @@ async function processQueue() {
         continue;
       }
 
-      await markStatus(msg.id, "sent");
+      sentThisRun.add(msg.id);
       sentCount++;
-      console.log(`[Worker] Message ${msg.id} sent successfully.`);
+      if (await markStatus(msg.id, "sent")) {
+        console.log(`[Worker] Message ${msg.id} sent successfully.`);
+      } else {
+        console.error(`[Worker] Message ${msg.id} was sent but not marked sent; it will not be re-sent this run.`);
+      }
     } catch (err) {
       console.error(`[Worker] Failed to send ${msg.id}:`, err instanceof Error ? err.message : err);
       await markStatus(msg.id, "failed");
@@ -265,7 +284,7 @@ function stopWorker() {
 // ── Tray ─────────────────────────────────────────────────────────────────────
 
 async function getUpcomingCount(): Promise<number> {
-  if (!supabase || !rendererAccessToken) return 0;
+  if (!supabase || !(await accessToken.get())) return 0;
 
   const { data, error } = await supabase
     .from("scheduled_outreach")
@@ -446,11 +465,11 @@ function setupIPC() {
     return true;
   });
 
-  ipcMain.handle("set-auth-session", async (_, accessToken: string, config?: SupabaseConfig) => {
-    // The renderer re-sends this roughly hourly as it refreshes, so a long-running
-    // background queue never ends up signing requests with an expired token.
-    rendererAccessToken = accessToken || null;
-    if (!supabase && initSupabase(config)) {
+  ipcMain.handle("set-auth-session", async (_, token: string, config?: SupabaseConfig) => {
+    // Sent on sign-in (token + public config) and with "" on sign-out. Fresh
+    // tokens after that come from accessToken.get(), not from this handler.
+    accessToken.set(token || null);
+    if (token && !supabase && initSupabase(config)) {
       updateTrayMenu();
       void processQueue();
     }
