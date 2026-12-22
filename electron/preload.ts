@@ -12,7 +12,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   triggerCheck: () => ipcRenderer.invoke("trigger-check"),
 
   // Auth session sync
-  setAuthSession: (accessToken: string) => ipcRenderer.invoke("set-auth-session", accessToken),
+  setAuthSession: (accessToken: string, config?: { url: string; anonKey: string }) =>
+    ipcRenderer.invoke("set-auth-session", accessToken, config),
 
   // Platform info
   platform: process.platform,
@@ -27,7 +28,7 @@ declare global {
       setSetting: (key: string, value: boolean) => Promise<void>;
       getUpcomingCount: () => Promise<number>;
       triggerCheck: () => Promise<boolean>;
-      setAuthSession: (accessToken: string) => Promise<void>;
+      setAuthSession: (accessToken: string, config?: { url: string; anonKey: string }) => Promise<void>;
       platform: string;
       isElectron: boolean;
     };

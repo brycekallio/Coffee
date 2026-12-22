@@ -27,6 +27,11 @@ export default function App() {
     if (!clerkLoaded) return;
 
     if (!isSignedIn || !clerkUser) {
+      // Signed out: the desktop worker must stop sending as the previous user.
+      if (window.electronAPI) {
+        delete window.__coffeeGetToken;
+        void window.electronAPI.setAuthSession("");
+      }
       setSession(null);
       setAuthChecked(true);
       return;
@@ -44,11 +49,22 @@ export default function App() {
         setSession({ user });
 
         // The desktop shell makes its own Supabase calls from the main process,
-        // so it needs a token too. Re-sent on each sign-in; Clerk refreshes the
-        // underlying session on its own.
+        // so it needs a token too. Clerk tokens last about a minute, so the main
+        // process calls __coffeeGetToken before each request for a fresh one. The
+        // URL and anon key are the public ones already in this bundle; no other
+        // key ships in the desktop app.
         if (window.electronAPI) {
+          window.__coffeeGetToken = () => getToken();
           const token = await getToken();
-          if (token) window.electronAPI.setAuthSession(token);
+          // Signed out (or switched user) while the token was loading: don't
+          // hand the old user's token to the worker.
+          if (cancelled) return;
+          if (token) {
+            window.electronAPI.setAuthSession(token, {
+              url: import.meta.env.VITE_SUPABASE_URL,
+              anonKey: import.meta.env.VITE_SUPABASE_ANON_KEY,
+            });
+          }
         }
       } catch (e) {
         if (cancelled) return;
