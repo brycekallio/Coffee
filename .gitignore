@@ -27,3 +27,6 @@ task.md
 
 # Supabase CLI scratch
 supabase/.temp/
+
+# electron-builder output
+/release

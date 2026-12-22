@@ -45,10 +45,16 @@ export default function App() {
 
         // The desktop shell makes its own Supabase calls from the main process,
         // so it needs a token too. Re-sent on each sign-in; Clerk refreshes the
-        // underlying session on its own.
+        // underlying session on its own. The URL and anon key are the public
+        // ones already in this bundle; no other key ships in the desktop app.
         if (window.electronAPI) {
           const token = await getToken();
-          if (token) window.electronAPI.setAuthSession(token);
+          if (token) {
+            window.electronAPI.setAuthSession(token, {
+              url: import.meta.env.VITE_SUPABASE_URL,
+              anonKey: import.meta.env.VITE_SUPABASE_ANON_KEY,
+            });
+          }
         }
       } catch (e) {
         if (cancelled) return;

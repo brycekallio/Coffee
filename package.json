@@ -15,12 +15,13 @@
     "test:watch": "vitest",
     "check:functions": "node scripts/check-functions.mjs",
     "check:schema": "node scripts/check-schema.mjs",
-    "verify": "node scripts/preflight.mjs && npm run lint && npm run check:functions && npm test && npm run build",
+    "verify": "node scripts/preflight.mjs && npm run lint && npm run check:functions && npm test && npm run build && npm run check:packaged-secrets",
     "electron:compile": "tsc -p electron/tsconfig.json",
     "electron:dev": "concurrently -k \"npm run dev\" \"wait-on http://localhost:5173 && npm run electron:compile && NODE_ENV=development electron .\"",
-    "electron:build": "npm run build && npm run electron:compile && electron-builder",
+    "electron:build": "npm run build && npm run electron:compile && npm run check:packaged-secrets && electron-builder && npm run check:packaged-secrets",
     "electron:start": "npm run electron:compile && electron .",
-    "preview:ui": "vite --config vite.preview.config.ts --port 5180 --strictPort"
+    "preview:ui": "vite --config vite.preview.config.ts --port 5180 --strictPort",
+    "check:packaged-secrets": "node scripts/check-packaged-secrets.mjs"
   },
   "dependencies": {
     "@clerk/clerk-react": "^5.61.10",
@@ -93,15 +94,6 @@
           "path": "/Applications"
         }
       ]
-    },
-    "extraResources": [
-      {
-        "from": ".env.local",
-        "to": ".env.local",
-        "filter": [
-          "**/*"
-        ]
-      }
-    ]
+    }
   }
 }

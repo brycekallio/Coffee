@@ -5,7 +5,7 @@ declare global {
       setSetting: (key: string, value: unknown) => Promise<void>;
       getUpcomingCount: () => Promise<number>;
       triggerCheck: () => Promise<boolean>;
-      setAuthSession: (accessToken: string) => Promise<void>;
+      setAuthSession: (accessToken: string, config?: { url: string; anonKey: string }) => Promise<void>;
       platform: string;
       isElectron: boolean;
     };

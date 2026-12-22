@@ -81,11 +81,17 @@ type Contact = {
 
 // ── Supabase Helpers ─────────────────────────────────────────────────────────
 
-function initSupabase() {
-  // In production, we'll read from the built app's env or a config file
-  // For development, read from process.env (loaded by dotenv in dev)
-  const url = process.env.VITE_SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
+type SupabaseConfig = { url: string; anonKey: string };
+
+// The main process only ever holds the public anon key, the same one baked into
+// the web bundle. Every query runs as the signed-in user (rendererAccessToken),
+// so RLS scopes it to their rows. In development the key comes from .env.local;
+// in the packaged app the renderer hands it over with the session, because no
+// env file ships inside the app.
+function initSupabase(config?: SupabaseConfig) {
+  if (supabase) return true;
+  const url = config?.url || process.env.VITE_SUPABASE_URL;
+  const key = config?.anonKey || process.env.VITE_SUPABASE_ANON_KEY;
 
   if (!url || !key) {
     console.error("Supabase credentials not found");
@@ -171,7 +177,8 @@ function showNotification(title: string, body: string) {
 // ── Background Worker ────────────────────────────────────────────────────────
 
 async function processQueue() {
-  if (!supabase || !store.get("workerEnabled")) return;
+  // No signed-in user, nothing to send: never query as the anonymous role.
+  if (!supabase || !rendererAccessToken || !store.get("workerEnabled")) return;
 
   console.log("[Worker] Checking for scheduled messages...");
 
@@ -258,7 +265,7 @@ function stopWorker() {
 // ── Tray ─────────────────────────────────────────────────────────────────────
 
 async function getUpcomingCount(): Promise<number> {
-  if (!supabase) return 0;
+  if (!supabase || !rendererAccessToken) return 0;
 
   const { data, error } = await supabase
     .from("scheduled_outreach")
@@ -439,10 +446,14 @@ function setupIPC() {
     return true;
   });
 
-  ipcMain.handle("set-auth-session", async (_, accessToken: string) => {
+  ipcMain.handle("set-auth-session", async (_, accessToken: string, config?: SupabaseConfig) => {
     // The renderer re-sends this roughly hourly as it refreshes, so a long-running
     // background queue never ends up signing requests with an expired token.
     rendererAccessToken = accessToken || null;
+    if (!supabase && initSupabase(config)) {
+      updateTrayMenu();
+      void processQueue();
+    }
   });
 }
 
@@ -455,10 +466,9 @@ app.whenReady().then(async () => {
     dotenv.config({ path: ".env.local" });
   }
 
-  // Initialize Supabase
-  if (!initSupabase()) {
-    console.error("Failed to initialize Supabase. Check your environment variables.");
-  }
+  // In development this reads .env.local; packaged, it waits for the renderer's
+  // first set-auth-session, which carries the public URL and anon key.
+  if (!app.isPackaged) initSupabase();
 
   setupIPC();
   createWindow();
